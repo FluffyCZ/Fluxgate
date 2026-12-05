@@ -3,6 +3,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import ClassVar
 
 # Color palette (Cattpuccin Moicha)
 PALETTE = {
@@ -75,7 +76,7 @@ class ProxyMetrics:
 class HexStreamHandler(logging.Handler):
     """Custom log handler with True Color Hex colors and connecting to ProxyMetrics"""
 
-    LEVEL_COLORS = {
+    LEVEL_COLORS: ClassVar[dict[int, str]] = {
         logging.DEBUG: PALETTE["subtext"],
         logging.INFO: PALETTE["blue"],
         logging.WARNING: PALETTE["yellow"],
