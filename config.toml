@@ -1,0 +1,22 @@
+[server]
+host = "127.0.0.1"
+port = 8080
+
+[balancer]
+strategy = "round_robin"
+health_check_interval = 5 # in seconds
+
+[rate_limit]
+enabled = true
+capacity = 5 # Max 5 quick requests in the same time
+refill_rate = 1.0 # Recover 1 request/second
+
+[[backends]]
+name = "backend-1"
+host = "127.0.0.1"
+port = 8001
+
+[[backends]]
+name = "backend-2"
+host = "127.0.0.1"
+port = 8002
