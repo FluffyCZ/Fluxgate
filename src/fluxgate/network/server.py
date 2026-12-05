@@ -1,10 +1,13 @@
 import asyncio
 import logging
 import math
+from collections import defaultdict
 
 from fluxgate.balancer.health import HealthChecker
+from fluxgate.balancer.router import PathRouter, RouteNotFoundError
 from fluxgate.balancer.strategies import (
     BackendNode,
+    BalancingStrategy,
     NoHealthyBackendsError,
     create_strategy,
 )
@@ -32,7 +35,15 @@ class ProxyServer:
         self.config = config
         self.metrics = metrics
         self.backends = [BackendNode(config=b) for b in config.backends]
-        self.strategy = create_strategy(config.strategy)
+        self.router = PathRouter(config.routes)
+
+        self.pools: dict[str, list[BackendNode]] = defaultdict(list)
+        for node in self.backends:
+            self.pools[node.config.pool].append(node)
+
+        self.strategies: dict[str, BalancingStrategy] = {
+            pool: create_strategy(config.strategy) for pool in self.pools
+        }
         self.health_checker = HealthChecker(
             self.backends, interval=config.health_check_interval
         )
@@ -86,8 +97,17 @@ class ProxyServer:
                     await client_writer.drain()
                     return
 
+            # L7 Path Routing (selecting the pool and the option for rewritting the path)
+            original_path = request.path
+            pool_name, rewritten_path = self.router.resolve(original_path)
+            request.path = rewritten_path
+
+            pool_nodes = self.pools.get(pool_name)
+            if not pool_nodes:
+                raise NoHealthyBackendsError(f"Pool {pool_name} doesn't have any backends!")
+
             # Choosing healthy backends depending on the chosen strategy
-            node = self.strategy.select(self.backends)
+            node = self.strategies[pool_name].select(pool_nodes)
             node.active_connections += 1
             backend = node.config
 
@@ -98,11 +118,18 @@ class ProxyServer:
             )
             request.headers["Connection"] = "close"
 
+            route_info = (
+                f"{original_path} ({rewritten_path})"
+                if original_path != rewritten_path
+                else original_path
+            )
+
             logger.info(
-                "%s | %s %s -> %s (%s:%s)",
+                "%s | %s %s -> [%s] %s (%s:%s)",
                 client_ip,
                 request.method,
-                request.path,
+                route_info,
+                pool_name,
                 backend.name,
                 backend.host,
                 backend.port,
@@ -123,6 +150,11 @@ class ProxyServer:
             logger.warning("Unvalid HTTP request from %s: %s", client_ip, exc)
             self._record(400)
             client_writer.write(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+            await client_writer.drain()
+        except RouteNotFoundError as exc:
+            logger.warning("404 Not Found: %s", exc)
+            self._record(404)
+            client_writer.write(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
             await client_writer.drain()
         except NoHealthyBackendsError as exc:
             logger.error("503 Service Unavailable: %s", exc)

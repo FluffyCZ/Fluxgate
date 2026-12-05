@@ -12,11 +12,23 @@ capacity = 5 # Max 5 quick requests in the same time
 refill_rate = 1.0 # Recover 1 request/second
 
 [[backends]]
-name = "backend-1"
+name = "api-1"
+pool = "api"
 host = "127.0.0.1"
 port = 8001
 
 [[backends]]
-name = "backend-2"
+name = "web-1"
+pool = "web"
 host = "127.0.0.1"
 port = 8002
+
+[[routes]]
+prefix = "/api"
+pool = "api"
+strip_prefix = true
+
+[[routes]]
+prefix = "/"
+pool = "web"
+strip_prefix = false

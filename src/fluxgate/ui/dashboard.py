@@ -56,6 +56,7 @@ class LiveDashboard:
     def _build_backends(self) -> Panel:
         table = Table(expand=True, box=None, header_style=f"bold {PALETTE['subtext']}")
         table.add_column("Backend")
+        table.add_column("Pool")
         table.add_column("Address")
         table.add_column("Status")
         table.add_column("Active Conns", justify="right")
@@ -68,6 +69,7 @@ class LiveDashboard:
             )
             table.add_row(
                 Text(node.config.name, style=PALETTE["text"]),
+                Text(node.config.pool, style=PALETTE["mauve"]),
                 Text(f"{node.config.host}:{node.config.port}", style=PALETTE['subtext']),
                 status,
                 Text(str(node.active_connections), style=PALETTE["teal"]),

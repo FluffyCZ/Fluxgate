@@ -4,17 +4,15 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)
 
-A lightweight, asynchronous **L7 Reverse Proxy and Load Balancer** built in Python using `asyncio`. Designed with clean layered architecture, active health checking, token-bucket rate limiting, custom 24-bit True Color logging, and a live terminal dashboard.
-
-<!-- Uncomment after saving your screenshot to docs/dashboard.png -->
-<!-- ![Fluxgate Live Dashboard](docs/dashboard.png) -->
+A lightweight, asynchronous **L7 Reverse Proxy and Load Balancer** built in Python using `asyncio`. Designed with clean layered architecture, path-based pool routing, active health checking, token-bucket rate limiting, custom 24-bit True Color logging, and a live terminal dashboard.
 
 ---
 
 ## Features
 
 * **Asynchronous L7 HTTP Engine:** Non-blocking TCP/HTTP request parsing and bidirectional streaming powered by `asyncio` without heavy web frameworks.
-* **Load Balancing Strategies:** Pluggable strategy pattern supporting `round_robin` and `least_connections`.
+* **L7 Path-Based Routing & Rewriting:** Routes incoming traffic to dedicated backend pools using longest-prefix matching with optional path prefix stripping (`strip_prefix`).
+* **Load Balancing Strategies:** Pluggable per-pool strategy pattern supporting `round_robin` and `least_connections`.
 * **Active Health Checks:** Background probes automatically remove unreachable backends from the rotation and restore them once they recover.
 * **Token Bucket Rate Limiting:** Per-IP burst and refill rate enforcement returning standard `429 Too Many Requests` responses with `Retry-After` headers.
 * **Header Manipulation:** Automatically injects and appends client IP addresses via `X-Forwarded-For`.
@@ -24,7 +22,7 @@ A lightweight, asynchronous **L7 Reverse Proxy and Load Balancer** built in Pyth
 
 ## Architecture
 
-Fluxgate separates network transport, protocol parsing, balancing logic, middleware, and telemetry into decoupled modules:
+Fluxgate separates network transport, protocol parsing, routing, balancing logic, middleware, and telemetry into decoupled modules:
 
 ```text
                       ┌─────────────────────────┐
@@ -39,23 +37,29 @@ Fluxgate separates network transport, protocol parsing, balancing logic, middlew
                       │ TokenBucketRateLimiter  │──▶ 429 Too Many Requests
                       └────────────┬────────────┘
                                    │
+                      ┌────────────▼────────────┐
+                      │       PathRouter        │──▶ 404 Not Found
+                      │ (Longest-Prefix Match)  │
+                      └────────────┬────────────┘
+                                   │
                       ┌────────────▼────────────┐     ┌──────────────────┐
                       │   BalancingStrategy     │◀────│  HealthChecker   │
-                      └────────────┬────────────┘     └──────────────────┘
+                      │      (Per Pool)         │     └──────────────────┘
+                      └────────────┬────────────┘
                                    │
                ┌───────────────────┼───────────────────┐
                ▼                                       ▼
       ┌─────────────────┐                     ┌─────────────────┐
-      │   Backend #1    │                     │   Backend #2    │
+      │   Pool: "api"   │                     │   Pool: "web"   │
       └─────────────────┘                     └─────────────────┘
 ```
 
 ### Project Layout
 
 ```text
-fluxgate/
+Fluxgate/
 ├── .github/workflows/ci.yml    # Automated Ruff linting & pytest pipeline
-├── config.toml                 # Server, balancer, rate-limit, and backend definitions
+├── config.toml                 # Server, balancer, rate-limit, pool, and route definitions
 ├── pyproject.toml              # Package metadata, entry points, and tool configuration
 ├── src/
 │   └── fluxgate/
@@ -63,11 +67,11 @@ fluxgate/
 │       ├── config.py           # Typed dataclass configuration loader (tomllib)
 │       ├── network/            # Asyncio TCP server and bidirectional stream piping
 │       ├── http/               # HTTP/1.1 request models and stream parser
-│       ├── balancer/           # RoundRobin / LeastConnections strategies & health probes
+│       ├── balancer/           # PathRouter, RoundRobin/LeastConnections strategies & health probes
 │       ├── middleware/         # Per-IP Token Bucket rate limiter
 │       ├── telemetry/          # Custom 24-bit HEX ANSI log handler & live metrics store
 │       └── ui/                 # Real-time Rich terminal dashboard
-└── tests/                      # Unit tests for HTTP parser, balancer, and rate limiter
+└── tests/                      # Unit tests for HTTP parser, router, balancer, and rate limiter
 ```
 
 ---
@@ -80,7 +84,7 @@ Clone the repository and install the package in editable mode inside a virtual e
 
 ```bash
 git clone [https://github.com/FluffyCZ/Fluxgate.git](https://github.com/FluffyCZ/Fluxgate.git)
-cd fluxgate
+cd Fluxgate
 
 python -m venv .venv
 # Windows PowerShell:
@@ -104,18 +108,30 @@ health_check_interval = 5
 
 [rate_limit]
 enabled = true
-capacity = 5
-refill_rate = 1.0
+capacity = 10
+refill_rate = 2.0
 
 [[backends]]
-name = "backend-1"
+name = "api-1"
+pool = "api"
 host = "127.0.0.1"
 port = 8001
 
 [[backends]]
-name = "backend-2"
+name = "web-1"
+pool = "web"
 host = "127.0.0.1"
 port = 8002
+
+[[routes]]
+prefix = "/api"
+pool = "api"
+strip_prefix = true
+
+[[routes]]
+prefix = "/"
+pool = "web"
+strip_prefix = false
 ```
 
 ### 3. Running Locally
@@ -138,6 +154,10 @@ Or run in headless mode with raw 24-bit HEX ANSI logs:
 ```bash
 fluxgate --no-ui
 ```
+
+Once running:
+* `http://127.0.0.1:8080/` routes to the `web` pool (`127.0.0.1:8002`).
+* `http://127.0.0.1:8080/api/` strips `/api` and routes `/` to the `api` pool (`127.0.0.1:8001`).
 
 ---
 

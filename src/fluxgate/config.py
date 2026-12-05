@@ -8,6 +8,13 @@ class BackendConfig:
     name: str
     host: str
     port: int
+    pool: str = "default"
+
+@dataclass(frozen=True)
+class RouteConfig:
+    prefix: str
+    pool: str
+    strip_prefix: bool = False
 
 @dataclass(frozen=True)
 class RateLimitConfig:
@@ -23,6 +30,7 @@ class ProxyConfig:
     health_check_interval: int
     rate_limit: RateLimitConfig
     backends: tuple[BackendConfig, ...]
+    routes: tuple[RouteConfig, ...]
 
 def load_config(path: str | Path = "config.toml") -> ProxyConfig:
     config_path = Path(path)
@@ -33,6 +41,7 @@ def load_config(path: str | Path = "config.toml") -> ProxyConfig:
     balancer = raw.get("balancer", {})
     rl_raw = raw.get("rate_limit", {})
     backends_raw = raw.get("backends", [])
+    routes_raw = raw.get("routes", [])
 
     if not backends_raw:
         raise ValueError("Configuration must have atleast one [[backends]].")
@@ -42,9 +51,22 @@ def load_config(path: str | Path = "config.toml") -> ProxyConfig:
             name=b["name"],
             host=b["host"],
             port=int(b["port"]),
+            pool=b.get("pool", "default"),
         )
         for b in backends_raw
     )
+
+    if routes_raw:
+        routes = tuple(
+            RouteConfig(
+                prefix=r["prefix"],
+                pool=r["pool"],
+                strip_prefix=bool(r.get("strip_prefix", False))
+            )
+            for r in routes_raw
+        )
+    else:
+        routes = (RouteConfig(prefix="/", pool="default", strip_prefix=False),)
 
     rate_limit = RateLimitConfig(
         enabled=bool(rl_raw.get("enabled", True)),
@@ -59,4 +81,5 @@ def load_config(path: str | Path = "config.toml") -> ProxyConfig:
         health_check_interval=int(balancer.get("health_check_interval", 5)),
         rate_limit=rate_limit,
         backends=backends,
+        routes=routes,
     )
