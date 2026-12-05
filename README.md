@@ -79,7 +79,7 @@ fluxgate/
 Clone the repository and install the package in editable mode inside a virtual environment:
 
 ```bash
-git clone [https://github.com/FluffyCZ/fluxgate.git](https://github.com/FluffyCZ/fluxgate.git)
+git clone [https://github.com/FluffyCZ/Fluxgate.git](https://github.com/FluffyCZ/Fluxgate.git)
 cd fluxgate
 
 python -m venv .venv
