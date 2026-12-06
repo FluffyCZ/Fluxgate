@@ -2,8 +2,8 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
-from fluxgate.telemetry.prometheus import render_prometheus_metrics
 from fluxgate.telemetry.dashboard_web import render_dashboard_html, render_stats_json
+from fluxgate.telemetry.prometheus import render_prometheus_metrics
 
 if TYPE_CHECKING:
     from fluxgate.network.server import ProxyServer
