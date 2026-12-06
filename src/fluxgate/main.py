@@ -8,6 +8,7 @@ from typing import Any
 from fluxgate.config import load_config
 from fluxgate.network.server import ProxyServer
 from fluxgate.telemetry.logger import ProxyMetrics, setup_logging
+from fluxgate.telemetry.server import MetricsServer
 from fluxgate.ui.dashboard import LiveDashboard
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ def _handle_loop_exception(loop: asyncio.AbstractEventLoop, context: dict[str, A
 async def _main_async(config_path: str, headless: bool) -> None:
     loop = asyncio.get_running_loop()
     loop.set_exception_handler(_handle_loop_exception)
-    
+
     metrics = ProxyMetrics()
     setup_logging(metrics=metrics, headless=headless)
 
@@ -42,14 +43,22 @@ async def _main_async(config_path: str, headless: bool) -> None:
 
     proxy = ProxyServer(config, metrics=metrics)
 
-    if headless:
-        await proxy.serve_forever()
-    else:
-        dashboard = LiveDashboard(proxy=proxy, metrics=metrics)
-        await asyncio.gather(
-            proxy.serve_forever(),
-            dashboard.run_forever(),
+    tasks: list[Any] = [proxy.serve_forever()]
+
+    if config.metrics.enabled:
+        metrics_server = MetricsServer(
+            host=config.metrics.host,
+            port=config.metrics.port,
+            proxy=proxy,
+            metrics=metrics,
         )
+        tasks.append(metrics_server.serve_forever())
+
+    if not headless:
+        dashboard = LiveDashboard(proxy=proxy, metrics=metrics)
+        tasks.append(dashboard.run_forever())
+
+    await asyncio.gather(*tasks)
 
 
 def run() -> None:

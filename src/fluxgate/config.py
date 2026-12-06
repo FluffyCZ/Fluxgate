@@ -29,12 +29,19 @@ class RateLimitConfig:
     refill_rate: float = 2.0
 
 @dataclass(frozen=True)
+class MetricsConfig:
+    enabled: bool = True
+    host: str = "127.0.0.1"
+    port: int = 9090
+
+@dataclass(frozen=True)
 class ProxyConfig:
     host: str
     port: int
     strategy: str
     health_check_interval: int
     tls: TlsConfig
+    metrics: MetricsConfig
     rate_limit: RateLimitConfig
     backends: tuple[BackendConfig, ...]
     routes: tuple[RouteConfig, ...]
@@ -46,6 +53,7 @@ def load_config(path: str | Path = "config.toml") -> ProxyConfig:
 
     server = raw.get("server", {})
     tls_raw = raw.get("tls", {})
+    metrics_raw = raw.get("metrics", {})
     balancer = raw.get("balancer", {})
     rl_raw = raw.get("rate_limit", {})
     backends_raw = raw.get("backends", [])
@@ -58,6 +66,12 @@ def load_config(path: str | Path = "config.toml") -> ProxyConfig:
         enabled=bool(tls_raw.get("enabled", False)),
         cert_file=str(tls_raw.get("cert_file", "certs/cert.pem")),
         key_file=str(tls_raw.get("key_file", "certs/key.pem")),
+    )
+
+    metrics = MetricsConfig(
+        enabled=bool(metrics_raw.get("enabled", True)),
+        host=str(metrics_raw.get("host", "127.0.0.1")),
+        port=int(metrics_raw.get("port", 9090)),
     )
 
     backends = tuple(
@@ -94,6 +108,7 @@ def load_config(path: str | Path = "config.toml") -> ProxyConfig:
         strategy=balancer.get("strategy", "round_robin"),
         health_check_interval=int(balancer.get("health_check_interval", 5)),
         tls=tls,
+        metrics=metrics,
         rate_limit=rate_limit,
         backends=backends,
         routes=routes,

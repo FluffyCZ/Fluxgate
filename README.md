@@ -4,7 +4,7 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)
 
-A lightweight, asynchronous **L7 Reverse Proxy and Load Balancer** built in Python using `asyncio`. Designed with clean layered architecture, TLS/HTTPS termination, path-based pool routing, active health checking, token-bucket rate limiting, request tracing, custom 24-bit True Color logging, and a live terminal dashboard.
+A lightweight, asynchronous **L7 Reverse Proxy and Load Balancer** built in Python using `asyncio`. Designed with clean layered architecture, TLS/HTTPS termination, path-based pool routing, active health checking, token-bucket rate limiting, request tracing, Prometheus metrics, a real-time web telemetry UI, and a live terminal dashboard.
 
 ---
 
@@ -17,13 +17,14 @@ A lightweight, asynchronous **L7 Reverse Proxy and Load Balancer** built in Pyth
 - **Active Health Checks:** Background probes automatically remove unreachable backends from the rotation and restore them once they recover.
 - **Token Bucket Rate Limiting:** Per-IP burst and refill rate enforcement returning `429 Too Many Requests` responses with `Retry-After` headers.
 - **Request Tracing & Custom Error Pages:** Generates a unique 12-character `X-Request-ID` per request across logs, upstream headers, and styled HTML error pages (`400`, `404`, `429`, `502`, `503`).
-- **Custom HEX Logger & Live TUI:** Built-in 24-bit ANSI True Color logger (Catppuccin Mocha palette) paired with a `rich`-powered real-time terminal dashboard (`--no-ui` flag available for headless logging).
+- **Prometheus Metrics & Web Telemetry Dashboard:** Dedicated internal telemetry server exposing OpenMetrics/Prometheus data (`/metrics`), JSON stats (`/api/stats`), and a real-time Catppuccin Mocha web dashboard (`/`) with live RPS charts.
+- **Custom HEX Logger & Live TUI:** Built-in 24-bit ANSI True Color logger paired with a `rich`-powered real-time terminal dashboard (`--no-ui` flag available for headless logging).
 
 ---
 
 ## Architecture
 
-Fluxgate separates network transport, TLS termination, protocol parsing, routing, balancing logic, middleware, and telemetry into decoupled modules:
+Fluxgate separates network transport, TLS termination, protocol parsing, routing, balancing logic, middleware, and observability into decoupled modules:
 
 ```text
                            ┌─────────────────────────┐
@@ -61,7 +62,7 @@ Fluxgate separates network transport, TLS termination, protocol parsing, routing
 ```text
 Fluxgate/
 ├── .github/workflows/ci.yml    # Automated Ruff linting & pytest pipeline
-├── config.toml                 # Server, TLS, balancer, rate-limit, pool, and route definitions
+├── config.toml                 # Server, TLS, metrics, balancer, rate-limit, pool, and route definitions
 ├── pyproject.toml              # Package metadata, entry points, and tool configuration
 ├── src/
 │   └── fluxgate/
@@ -71,9 +72,9 @@ Fluxgate/
 │       ├── http/               # HTTP/1.1 request parser and styled HTML error page builders
 │       ├── balancer/           # PathRouter, RoundRobin/LeastConnections strategies & health probes
 │       ├── middleware/         # Per-IP Token Bucket rate limiter
-│       ├── telemetry/          # Custom 24-bit HEX ANSI log handler & live metrics store
+│       ├── telemetry/          # 24-bit HEX logger, Prometheus exporter, Web UI & telemetry server
 │       └── ui/                 # Real-time Rich terminal dashboard
-└── tests/                      # Unit tests for HTTP parser, error responses, router, balancer, and rate limiter
+└── tests/                      # Unit tests for parser, responses, router, balancer, rate limiter & metrics
 ```
 
 ---
@@ -120,6 +121,11 @@ port = 8080
 enabled = true
 cert_file = "certs/cert.pem"
 key_file = "certs/key.pem"
+
+[metrics]
+enabled = true
+host = "127.0.0.1"
+port = 9090
 
 [balancer]
 strategy = "round_robin" # "round_robin" or "least_connections"
@@ -174,9 +180,11 @@ Or run in headless mode with raw 24-bit HEX ANSI logs:
 fluxgate --no-ui
 ```
 
-Once running (with TLS enabled):
+Once running:
 - `https://127.0.0.1:8080/` routes to the `web` pool (`127.0.0.1:8002`).
 - `https://127.0.0.1:8080/api/` strips `/api` and routes `/` to the `api` pool (`127.0.0.1:8001`).
+- `http://127.0.0.1:9090/` opens the live Web Telemetry Dashboard.
+- `http://127.0.0.1:9090/metrics` serves raw Prometheus metrics.
 
 ---
 

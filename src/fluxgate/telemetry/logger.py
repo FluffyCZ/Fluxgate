@@ -1,6 +1,6 @@
 import logging
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import ClassVar
@@ -48,12 +48,14 @@ class ProxyMetrics:
     status_2xx: int = 0
     status_429: int = 0
     status_5xx: int = 0
+    status_counts: Counter[int] = field(default_factory=Counter)
     recent_logs: deque[LogEntry] = field(default_factory=lambda: deque(maxlen=14))
     _request_timestamps: deque[float] = field(default_factory=deque)
 
     def record_request(self, status_code: int) -> None:
         now = time.monotonic()
         self.total_requests += 1
+        self.status_counts[status_code] += 1
         self._request_timestamps.append(now)
 
         if 200 <= status_code < 400:
