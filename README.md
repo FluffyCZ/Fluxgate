@@ -4,54 +4,56 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)
 
-A lightweight, asynchronous **L7 Reverse Proxy and Load Balancer** built in Python using `asyncio`. Designed with clean layered architecture, path-based pool routing, active health checking, token-bucket rate limiting, custom 24-bit True Color logging, and a live terminal dashboard.
+A lightweight, asynchronous **L7 Reverse Proxy and Load Balancer** built in Python using `asyncio`. Designed with clean layered architecture, TLS/HTTPS termination, path-based pool routing, active health checking, token-bucket rate limiting, request tracing, custom 24-bit True Color logging, and a live terminal dashboard.
 
 ---
 
 ## Features
 
-* **Asynchronous L7 HTTP Engine:** Non-blocking TCP/HTTP request parsing and bidirectional streaming powered by `asyncio` without heavy web frameworks.
-* **L7 Path-Based Routing & Rewriting:** Routes incoming traffic to dedicated backend pools using longest-prefix matching with optional path prefix stripping (`strip_prefix`).
-* **Load Balancing Strategies:** Pluggable per-pool strategy pattern supporting `round_robin` and `least_connections`.
-* **Active Health Checks:** Background probes automatically remove unreachable backends from the rotation and restore them once they recover.
-* **Token Bucket Rate Limiting:** Per-IP burst and refill rate enforcement returning standard `429 Too Many Requests` responses with `Retry-After` headers.
-* **Header Manipulation:** Automatically injects and appends client IP addresses via `X-Forwarded-For`.
-* **Custom HEX Logger & Live TUI:** Built-in 24-bit ANSI True Color logger (Catppuccin Mocha palette) paired with a `rich`-powered real-time terminal dashboard (`--no-ui` flag available for headless logging).
+- **Asynchronous L7 HTTP/HTTPS Engine:** Non-blocking TCP/TLS stream handling and bidirectional proxying powered by `asyncio` without heavy web frameworks.
+- **TLS / HTTPS Termination:** Native `ssl.SSLContext` support to terminate encrypted HTTPS traffic at the edge and forward clean HTTP traffic upstream with `X-Forwarded-Proto`.
+- **L7 Path-Based Routing & Rewriting:** Routes incoming traffic to dedicated backend pools using longest-prefix matching with optional path prefix stripping (`strip_prefix`).
+- **Load Balancing Strategies:** Pluggable per-pool strategy pattern supporting `round_robin` and `least_connections`.
+- **Active Health Checks:** Background probes automatically remove unreachable backends from the rotation and restore them once they recover.
+- **Token Bucket Rate Limiting:** Per-IP burst and refill rate enforcement returning `429 Too Many Requests` responses with `Retry-After` headers.
+- **Request Tracing & Custom Error Pages:** Generates a unique 12-character `X-Request-ID` per request across logs, upstream headers, and styled HTML error pages (`400`, `404`, `429`, `502`, `503`).
+- **Custom HEX Logger & Live TUI:** Built-in 24-bit ANSI True Color logger (Catppuccin Mocha palette) paired with a `rich`-powered real-time terminal dashboard (`--no-ui` flag available for headless logging).
 
 ---
 
 ## Architecture
 
-Fluxgate separates network transport, protocol parsing, routing, balancing logic, middleware, and telemetry into decoupled modules:
+Fluxgate separates network transport, TLS termination, protocol parsing, routing, balancing logic, middleware, and telemetry into decoupled modules:
 
 ```text
-                      ┌─────────────────────────┐
-  Incoming HTTP ─────▶│   ProxyServer (asyncio) │
-                      └────────────┬────────────┘
-                                   │
-                      ┌────────────▼────────────┐
-                      │   L7 HTTP/1.1 Parser    │
-                      └────────────┬────────────┘
-                                   │
-                      ┌────────────▼────────────┐
-                      │ TokenBucketRateLimiter  │──▶ 429 Too Many Requests
-                      └────────────┬────────────┘
-                                   │
-                      ┌────────────▼────────────┐
-                      │       PathRouter        │──▶ 404 Not Found
-                      │ (Longest-Prefix Match)  │
-                      └────────────┬────────────┘
-                                   │
-                      ┌────────────▼────────────┐     ┌──────────────────┐
-                      │   BalancingStrategy     │◀────│  HealthChecker   │
-                      │      (Per Pool)         │     └──────────────────┘
-                      └────────────┬────────────┘
-                                   │
-               ┌───────────────────┼───────────────────┐
-               ▼                                       ▼
-      ┌─────────────────┐                     ┌─────────────────┐
-      │   Pool: "api"   │                     │   Pool: "web"   │
-      └─────────────────┘                     └─────────────────┘
+                           ┌─────────────────────────┐
+  Incoming HTTP/HTTPS ────▶│   ProxyServer (asyncio) │
+                           │    + TLS Termination    │
+                           └────────────┬────────────┘
+                                        │ (Injects X-Request-ID)
+                           ┌────────────▼────────────┐
+                           │   L7 HTTP/1.1 Parser    │
+                           └────────────┬────────────┘
+                                        │
+                           ┌────────────▼────────────┐
+                           │ TokenBucketRateLimiter  │──▶ 429 HTML Error Page
+                           └────────────┬────────────┘
+                                        │
+                           ┌────────────▼────────────┐
+                           │       PathRouter        │──▶ 404 HTML Error Page
+                           │ (Longest-Prefix Match)  │
+                           └────────────┬────────────┘
+                                        │
+                           ┌────────────▼────────────┐     ┌──────────────────┐
+                           │   BalancingStrategy     │◀────│  HealthChecker   │
+                           │      (Per Pool)         │     └──────────────────┘
+                           └────────────┬────────────┘
+                                        │
+                    ┌───────────────────┼───────────────────┐
+                    ▼                                       ▼
+           ┌─────────────────┐                     ┌─────────────────┐
+           │   Pool: "api"   │                     │   Pool: "web"   │
+           └─────────────────┘                     └─────────────────┘
 ```
 
 ### Project Layout
@@ -59,19 +61,19 @@ Fluxgate separates network transport, protocol parsing, routing, balancing logic
 ```text
 Fluxgate/
 ├── .github/workflows/ci.yml    # Automated Ruff linting & pytest pipeline
-├── config.toml                 # Server, balancer, rate-limit, pool, and route definitions
+├── config.toml                 # Server, TLS, balancer, rate-limit, pool, and route definitions
 ├── pyproject.toml              # Package metadata, entry points, and tool configuration
 ├── src/
 │   └── fluxgate/
-│       ├── main.py             # CLI entry point and event loop orchestration
+│       ├── main.py             # CLI entry point, event loop exception handling, and orchestration
 │       ├── config.py           # Typed dataclass configuration loader (tomllib)
-│       ├── network/            # Asyncio TCP server and bidirectional stream piping
-│       ├── http/               # HTTP/1.1 request models and stream parser
+│       ├── network/            # Asyncio TCP/TLS server and bidirectional stream piping
+│       ├── http/               # HTTP/1.1 request parser and styled HTML error page builders
 │       ├── balancer/           # PathRouter, RoundRobin/LeastConnections strategies & health probes
 │       ├── middleware/         # Per-IP Token Bucket rate limiter
 │       ├── telemetry/          # Custom 24-bit HEX ANSI log handler & live metrics store
 │       └── ui/                 # Real-time Rich terminal dashboard
-└── tests/                      # Unit tests for HTTP parser, router, balancer, and rate limiter
+└── tests/                      # Unit tests for HTTP parser, error responses, router, balancer, and rate limiter
 ```
 
 ---
@@ -95,12 +97,29 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-### 2. Configuration (`config.toml`)
+### 2. Local TLS Certificates (Optional)
+
+To enable HTTPS termination locally, generate a development certificate using [`mkcert`](https://github.com/FiloSottile/mkcert) (trusted by browsers automatically) or OpenSSL:
+
+```bash
+mkdir certs
+mkcert -install
+mkcert -cert-file certs/cert.pem -key-file certs/key.pem localhost 127.0.0.1
+```
+
+*(Note: `certs/` is git-ignored so private keys are never committed.)*
+
+### 3. Configuration (`config.toml`)
 
 ```toml
 [server]
 host = "127.0.0.1"
 port = 8080
+
+[tls]
+enabled = true
+cert_file = "certs/cert.pem"
+key_file = "certs/key.pem"
 
 [balancer]
 strategy = "round_robin" # "round_robin" or "least_connections"
@@ -134,7 +153,7 @@ pool = "web"
 strip_prefix = false
 ```
 
-### 3. Running Locally
+### 4. Running Locally
 
 Start two sample backend servers in separate terminals:
 
@@ -155,9 +174,9 @@ Or run in headless mode with raw 24-bit HEX ANSI logs:
 fluxgate --no-ui
 ```
 
-Once running:
-* `http://127.0.0.1:8080/` routes to the `web` pool (`127.0.0.1:8002`).
-* `http://127.0.0.1:8080/api/` strips `/api` and routes `/` to the `api` pool (`127.0.0.1:8001`).
+Once running (with TLS enabled):
+- `https://127.0.0.1:8080/` routes to the `web` pool (`127.0.0.1:8002`).
+- `https://127.0.0.1:8080/api/` strips `/api` and routes `/` to the `api` pool (`127.0.0.1:8001`).
 
 ---
 

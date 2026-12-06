@@ -1,7 +1,10 @@
 import asyncio
 import logging
 import math
+import ssl
+import uuid
 from collections import defaultdict
+from pathlib import Path
 
 from fluxgate.balancer.health import HealthChecker
 from fluxgate.balancer.router import PathRouter, RouteNotFoundError
@@ -13,6 +16,7 @@ from fluxgate.balancer.strategies import (
 )
 from fluxgate.config import ProxyConfig
 from fluxgate.http.parser import HttpParseError, read_http_request
+from fluxgate.http.responses import build_error_response
 from fluxgate.middleware.ratelimit import TokenBucketRateLimiter
 from fluxgate.telemetry.logger import ProxyMetrics
 
@@ -23,12 +27,15 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
         while data := await reader.read(8192):
             writer.write(data)
             await writer.drain()
-    except (ConnectionResetError, BrokenPipeError):
+    except (ConnectionResetError, BrokenPipeError, OSError):
         pass
     finally:
         if not writer.is_closing():
             writer.close()
+        try:
             await writer.wait_closed()
+        except (OSError, ConnectionResetError, BrokenPipeError):
+            pass
 
 class ProxyServer:
     def __init__(self, config: ProxyConfig, metrics: ProxyMetrics | None = None) -> None:
@@ -60,6 +67,21 @@ class ProxyServer:
         if self.metrics is not None:
             self.metrics.record_request(status_code)
 
+    def _build_ssl_context(self) -> ssl.SSLContext | None:
+        if not self.config.tls.enabled:
+            return None
+
+        cert_path = Path(self.config.tls.cert_file)
+        key_path = Path(self.config.tls.key_file)
+        if not cert_path.exists() or not key_path.exists():
+            raise FileNotFoundError(
+                f"TLS Certificate or key was not found: {cert_path}, {key_path}"
+            )
+
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+        return ctx
+
     async def handle_client(
         self,
         client_reader: asyncio.StreamReader,
@@ -67,6 +89,8 @@ class ProxyServer:
     ) -> None:
         peer = client_writer.get_extra_info("peername")
         client_ip = peer[0] if peer else "unknown"
+        req_id = uuid.uuid4().hex[:12]
+        proto = "https" if self.config.tls.enabled else "http"
         node: BackendNode | None = None
 
         try:
@@ -81,19 +105,20 @@ class ProxyServer:
                 if not allowed:
                     retry_seconds = max(1, math.ceil(retry_after))
                     logger.warning(
-                        "429 Too Many Requests for %s (Try again in %ss)",
+                        "[%s] 429 Too Many Requests for %s (Try again in %ss)",
+                        req_id,
                         client_ip,
                         retry_seconds,
                     )
                     self._record(429)
-                    response = (
-                        f"HTTP/1.1 429 Too Many Requests\r\n"
-                        f"Retry-After: {retry_seconds}\r\n"
-                        f"Content-Length: 17\r\n"
-                        f"Connection: close\r\n\r\n"
-                        f"Too Many Requests"
-                    ).encode("latin-1")
-                    client_writer.write(response)
+                    client_writer.write(
+                        build_error_response(
+                            429,
+                            f"Rate limit exceeded. Please try again in {retry_seconds} seconds.",
+                            request_id=req_id,
+                            extra_headers={"Retry-After": str(retry_seconds)},
+                        )
+                    )
                     await client_writer.drain()
                     return
 
@@ -111,11 +136,13 @@ class ProxyServer:
             node.active_connections += 1
             backend = node.config
 
-            # Editing the header (L7 manipulation)
+            # L7 Header Injection (X-Forwarded-For, X-Forwarded-Proto, X-Request-ID)
             existing_xff = request.headers.get("X-Forwarded-For")
             request.headers["X-Forwarded-For"] = (
                 f"{existing_xff}, {client_ip}" if existing_xff else client_ip
             )
+            request.headers["X-Forwarded-Proto"] = proto
+            request.headers["X-Request-ID"] = req_id
             request.headers["Connection"] = "close"
 
             route_info = (
@@ -125,7 +152,8 @@ class ProxyServer:
             )
 
             logger.info(
-                "%s | %s %s -> [%s] %s (%s:%s)",
+                "[%s] %s | %s %s -> [%s] %s (%s:%s)",
+                req_id,
                 client_ip,
                 request.method,
                 route_info,
@@ -147,26 +175,50 @@ class ProxyServer:
             self._record(200)
 
         except HttpParseError as exc:
-            logger.warning("Unvalid HTTP request from %s: %s", client_ip, exc)
+            logger.warning("[%s] 400 Bad Request from %s: %s", req_id, client_ip, exc)
             self._record(400)
-            client_writer.write(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+            client_writer.write(
+                build_error_response(
+                    400,
+                    "The incoming HTTP request should not be parsed by the proxy.",
+                    request_id=req_id,
+                )
+            )
             await client_writer.drain()
         except RouteNotFoundError as exc:
-            logger.warning("404 Not Found: %s", exc)
+            logger.warning("[%s] 404 Not Found: %s", req_id, exc)
             self._record(404)
-            client_writer.write(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
+            client_writer.write(
+                build_error_response(
+                    404,
+                    "No upstream route matches the requested URL path.",
+                    request_id=req_id,
+                )
+            )
             await client_writer.drain()
         except NoHealthyBackendsError as exc:
-            logger.error("503 Service Unavailable: %s", exc)
+            logger.error("[%s] 503 Service Unavailable: %s", req_id, exc)
             self._record(503)
-            client_writer.write(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n")
+            client_writer.write(
+                build_error_response(
+                    503,
+                    "All upstream servers in the target pool are currently offline.",
+                    request_id=req_id,
+                )
+            )
             await client_writer.drain()
         except OSError as exc:
-            logger.error("Backend unreachable: %s", exc)
+            logger.error("[%s] Backend unreachable: %s", req_id, exc)
             self._record(502)
             if node:
-                node.healthy = False # Immediately selects the node as dead without waiting for another tick
-            client_writer.write(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                node.healthy = False
+            client_writer.write(
+                build_error_response(
+                    502,
+                    "The upstream backend server closed the connection unexpectedly.",
+                    request_id=req_id,
+                )
+            )
             await client_writer.drain()
         finally:
             if node:
@@ -176,14 +228,18 @@ class ProxyServer:
                 await client_writer.wait_closed()
 
     async def serve_forever(self) -> None:
+        ssl_ctx = self._build_ssl_context()
         server = await asyncio.start_server(
             self.handle_client,
             host=self.config.host,
             port=self.config.port,
+            ssl=ssl_ctx,
         )
         addr = server.sockets[0].getsockname()
+        scheme = "https" if ssl_ctx else "http"
         logger.info(
-            "Fluxgate is listening on %s:%s (strategy: %s)",
+            "Fluxgate is listening on %s://%s:%s (strategy: %s)",
+            scheme,
             addr[0],
             addr[1],
             self.config.strategy,

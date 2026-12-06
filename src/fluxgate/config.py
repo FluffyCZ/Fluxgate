@@ -4,6 +4,12 @@ from pathlib import Path
 
 
 @dataclass(frozen=True)
+class TlsConfig:
+    enabled: bool = False
+    cert_file: str = "certs/cert.pem"
+    key_file: str = "certs/key.pem"
+
+@dataclass(frozen=True)
 class BackendConfig:
     name: str
     host: str
@@ -28,6 +34,7 @@ class ProxyConfig:
     port: int
     strategy: str
     health_check_interval: int
+    tls: TlsConfig
     rate_limit: RateLimitConfig
     backends: tuple[BackendConfig, ...]
     routes: tuple[RouteConfig, ...]
@@ -38,6 +45,7 @@ def load_config(path: str | Path = "config.toml") -> ProxyConfig:
         raw = tomllib.load(f)
 
     server = raw.get("server", {})
+    tls_raw = raw.get("tls", {})
     balancer = raw.get("balancer", {})
     rl_raw = raw.get("rate_limit", {})
     backends_raw = raw.get("backends", [])
@@ -45,6 +53,12 @@ def load_config(path: str | Path = "config.toml") -> ProxyConfig:
 
     if not backends_raw:
         raise ValueError("Configuration must have atleast one [[backends]].")
+
+    tls = TlsConfig(
+        enabled=bool(tls_raw.get("enabled", False)),
+        cert_file=str(tls_raw.get("cert_file", "certs/cert.pem")),
+        key_file=str(tls_raw.get("key_file", "certs/key.pem")),
+    )
 
     backends = tuple(
         BackendConfig(
@@ -79,6 +93,7 @@ def load_config(path: str | Path = "config.toml") -> ProxyConfig:
         port=int(server.get("port", 8080)),
         strategy=balancer.get("strategy", "round_robin"),
         health_check_interval=int(balancer.get("health_check_interval", 5)),
+        tls=tls,
         rate_limit=rate_limit,
         backends=backends,
         routes=routes,

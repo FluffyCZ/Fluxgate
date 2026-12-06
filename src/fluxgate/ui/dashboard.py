@@ -28,9 +28,10 @@ class LiveDashboard:
         grid.add_column(justify="center")
         grid.add_column(justify="right")
 
-        title = Text("FLUXGATE L7 REVERSE PROXY", style=f"bold {PALETTE['mauve']}")
+        scheme = "https 🔒" if self.proxy.config.tls.enabled else "http"
+        title = Text("⚡ FLUXGATE L7 REVERSE PROXY", style=f"bold {PALETTE['mauve']}")
         endpoint = Text(
-            f"Listening: {self.proxy.config.host}:{self.proxy.config.port}  •  Strategy: {self.proxy.config.strategy}",
+            f"{scheme}://{self.proxy.config.host}:{self.proxy.config.port}  •  Strategy: {self.proxy.config.strategy}",
             style=PALETTE["blue"],
         )
         uptime_txt = Text(f"Uptime: {hrs:02d}:{mins:02d}:{secs:02d}", style=PALETTE["teal"])

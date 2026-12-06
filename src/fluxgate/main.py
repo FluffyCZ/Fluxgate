@@ -3,6 +3,7 @@ import asyncio
 import logging
 import sys
 import tomllib
+from typing import Any
 
 from fluxgate.config import load_config
 from fluxgate.network.server import ProxyServer
@@ -12,7 +13,24 @@ from fluxgate.ui.dashboard import LiveDashboard
 logger = logging.getLogger(__name__)
 
 
+
+def _handle_loop_exception(loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
+    message = context.get("message", "")
+
+    if "_ProactorBasePipeTransport._call_connection_lost" in message:
+        logger.debug("Ignored benign Windows Proactor socket close callback: %s", message)
+        return
+
+    exc = context.get("exception")
+    if exc:
+        logger.error("Asyncio event loop error: %s (%s)", message, exc)
+    else:
+        logger.error("Asyncio event loop error: %s", message)
+
 async def _main_async(config_path: str, headless: bool) -> None:
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(_handle_loop_exception)
+    
     metrics = ProxyMetrics()
     setup_logging(metrics=metrics, headless=headless)
 
