@@ -13,8 +13,12 @@ host = "127.0.0.1"
 port = 9090
 
 [balancer]
-strategy = "round_robin"
+strategy = "round_robin" # "round_robin" or "least_connections"
 health_check_interval = 5 # in seconds
+upstream_timeout = 5.0
+max_retries = 2
+circuit_breaker_threshold = 3
+circuit_breaker_recovery = 15.0
 
 [rate_limit]
 enabled = true

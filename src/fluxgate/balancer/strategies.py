@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from fluxgate.balancer.circuit import CircuitBreaker
 from fluxgate.config import BackendConfig
 
 
@@ -9,6 +10,11 @@ class BackendNode:
     config: BackendConfig
     healthy: bool = True
     active_connections: int = 0
+    circuit: CircuitBreaker = field(default_factory=CircuitBreaker)
+
+    @property
+    def is_available(self) -> bool:
+        return self.healthy and self.circuit.allow_request()
 
 
 class NoHealthyBackendsError(Exception):
@@ -25,7 +31,7 @@ class RoundRobinStrategy(BalancingStrategy):
         self._index: int = 0
 
     def select(self, backends: list[BackendNode]) -> BackendNode:
-        healthy = [b for b in backends if b.healthy]
+        healthy = [b for b in backends if b.is_available]
         if not healthy:
             raise NoHealthyBackendsError("There's no healthy backend available at this moment.")
 
@@ -36,7 +42,7 @@ class RoundRobinStrategy(BalancingStrategy):
 class LeastConnectionsStrategy(BalancingStrategy):
     """Chooses one healthy backend, which has the least open connections currently."""
     def select(self, backends: list[BackendNode]) -> BackendNode:
-        healthy = [b for b in backends if b.healthy]
+        healthy = [b for b in backends if b.is_available]
         if not healthy:
             raise NoHealthyBackendsError("There's no healthy backend available at this moment.")
 

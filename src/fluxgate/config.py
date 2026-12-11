@@ -45,6 +45,10 @@ class ProxyConfig:
     rate_limit: RateLimitConfig
     backends: tuple[BackendConfig, ...]
     routes: tuple[RouteConfig, ...]
+    upstream_timeout: float = 5.0
+    max_retries: int = 2
+    circuit_breaker_threshold: int = 3
+    circuit_breaker_recovery: float = 15.0
 
 def load_config(path: str | Path = "config.toml") -> ProxyConfig:
     config_path = Path(path)
@@ -107,6 +111,10 @@ def load_config(path: str | Path = "config.toml") -> ProxyConfig:
         port=int(server.get("port", 8080)),
         strategy=balancer.get("strategy", "round_robin"),
         health_check_interval=int(balancer.get("health_check_interval", 5)),
+        upstream_timeout=float(balancer.get("upstream_timeout", 5.0)),
+        max_retries=int(balancer.get("max_retries", 2)),
+        circuit_breaker_threshold=int(balancer.get("circuit_breaker_threshold", 3)),
+        circuit_breaker_recovery=float(balancer.get("circuit_breaker_recovery", 15.0)),
         tls=tls,
         metrics=metrics,
         rate_limit=rate_limit,
